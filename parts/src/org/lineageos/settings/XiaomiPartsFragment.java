@@ -19,10 +19,17 @@ package org.lineageos.settings;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
+import android.content.pm.ResolveInfo;
+import android.content.res.Resources;
+import android.content.res.TypedArray;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 
 import androidx.preference.Preference;
+import androidx.preference.PreferenceGroup;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.android.settingslib.widget.SettingsBasePreferenceFragment;
@@ -51,6 +58,12 @@ public class XiaomiPartsFragment extends SettingsBasePreferenceFragment {
     }
 
     private static final String SETTINGS_PACKAGE = "com.android.settings";
+    private static final String ACTION_INJECT = "org.lineageos.settings.action.XIAOMI_PARTS_SETTINGS";
+    private static final String META_CATEGORY = "org.lineageos.settings.category";
+    private static final String META_SUMMARY = "org.lineageos.settings.summary";
+    private static final String META_ICON = "org.lineageos.settings.icon";
+    private static final String META_ICON_TINTABLE = "org.lineageos.settings.icon_tintable";
+    private static final String META_ORDER = "org.lineageos.settings.order";
 
     private SwitchPreferenceCompat mDcDimming;
     private SwitchPreferenceCompat mHtsr;
@@ -75,6 +88,8 @@ public class XiaomiPartsFragment extends SettingsBasePreferenceFragment {
 
         applySettingsTitle("display_category", "display_settings");
         applySettingsTitle("sound_category", "sound_audio_category_title");
+
+        injectExternalPreferences();
     }
 
     @Override
@@ -136,6 +151,61 @@ public class XiaomiPartsFragment extends SettingsBasePreferenceFragment {
             }
         } catch (NameNotFoundException e) {
             // Falls back to the title declared in the preference XML
+        }
+    }
+
+    private void injectExternalPreferences() {
+        Context context = requireContext();
+        PackageManager pm = context.getPackageManager();
+        Intent query = new Intent(ACTION_INJECT);
+        int flags = PackageManager.GET_META_DATA | PackageManager.MATCH_SYSTEM_ONLY;
+
+        for (ResolveInfo ri : pm.queryIntentActivities(query, flags)) {
+            ActivityInfo ai = ri.activityInfo;
+            if (ai == null || !ai.exported) continue;
+
+            Bundle meta = ai.metaData;
+            String categoryKey = meta != null ? meta.getString(META_CATEGORY) : null;
+            PreferenceGroup target = categoryKey != null ? findPreference(categoryKey) : null;
+            if (target == null) target = getPreferenceScreen();
+
+            Preference pref = new Preference(context);
+            pref.setKey(ai.packageName + "/" + ai.name);
+            pref.setTitle(ri.loadLabel(pm));
+            pref.setIntent(new Intent().setClassName(ai.packageName, ai.name));
+
+            if (meta != null) {
+                try {
+                    Resources appRes = pm.getResourcesForApplication(ai.applicationInfo);
+                    int summaryRes = meta.getInt(META_SUMMARY, 0);
+                    if (summaryRes != 0) pref.setSummary(appRes.getString(summaryRes));
+                    else {
+                        String summary = meta.getString(META_SUMMARY);
+                        if (summary != null) pref.setSummary(summary);
+                    }
+
+                    int iconRes = meta.getInt(META_ICON, 0);
+                    if (iconRes != 0) {
+                        Drawable icon = appRes.getDrawable(iconRes, context.getTheme());
+                        if (icon != null) {
+                            if (meta.getBoolean(META_ICON_TINTABLE, false)) {
+                                icon = icon.mutate();
+                                TypedArray ta = context.obtainStyledAttributes(
+                                        new int[]{android.R.attr.colorControlNormal});
+                                icon.setTint(ta.getColor(0, 0));
+                                ta.recycle();
+                            }
+                            pref.setIcon(icon);
+                        }
+                    }
+                } catch (NameNotFoundException | Resources.NotFoundException e) {
+                    // Skip missing optional metadata resources
+                }
+
+                if (meta.containsKey(META_ORDER)) pref.setOrder(meta.getInt(META_ORDER));
+            }
+
+            target.addPreference(pref);
         }
     }
 }
